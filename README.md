@@ -50,6 +50,8 @@ workspace=YOUR_WORKSPACE
 project_name=YOUR_PROJECT_NAME
 ```
 
+The API key is only needed for online logging: `writer.mode` is `offline` by default.
+
 ## How To Use
 
 To run the training script, use the following command:
