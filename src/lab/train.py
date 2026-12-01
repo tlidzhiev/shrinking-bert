@@ -1,4 +1,5 @@
 from functools import partial
+from typing import Any, cast
 
 import hydra
 from omegaconf import DictConfig, OmegaConf
@@ -13,7 +14,7 @@ from lab.dataset import get_tokenized_datasets
 from lab.distillation import DataCollatorWithTeacherLogits, DistillationTrainer, add_teacher_logits
 from lab.logger.cometml import log_final_model, setup_comet
 from lab.metrics import compute_metrics
-from lab.model import get_model, load_ner_model
+from lab.model import estimate_embedding_fisher, get_model, load_ner_model
 from lab.utils.init import setup_saving_and_logging
 from lab.utils.io import get_root
 
@@ -65,7 +66,25 @@ def main(config: DictConfig) -> None:
         )
         del teacher  # the teacher is not needed during training
 
-    model = get_model(**config.model)
+    model_args = cast(dict[str, Any], OmegaConf.to_container(config.model, resolve=True))
+    fisher_samples = model_args.pop('fisher_samples', None)
+    embedding_importance = None
+    if model_args.get('init_from') is not None:
+        model_args['init_from'] = str(get_root() / model_args['init_from'])
+    if fisher_samples is not None:
+        if model_args.get('init_from') is None or model_args.get('embedding_rank') is None:
+            raise ValueError('model.fisher_samples needs model.init_from and model.embedding_rank.')
+        logger.info(f'Estimating the token Fisher information on {fisher_samples} examples')
+        embedding_importance = estimate_embedding_fisher(
+            load_ner_model(model_args['init_from']),
+            datasets['train'],
+            data_collator,
+            num_samples=fisher_samples,
+            device=training_args.device,
+            seed=config.training_args.seed,
+        )
+
+    model = get_model(**model_args, embedding_importance=embedding_importance)
     logger.info(
         f'Model:\n{model}\n'
         f'Parameters: {model.num_parameters() / 1e6:.2f}M total, '

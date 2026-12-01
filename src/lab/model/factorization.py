@@ -3,18 +3,42 @@ from torch import nn
 from transformers import PreTrainedModel
 
 
-def low_rank_factors(matrix: torch.Tensor, rank: int) -> tuple[torch.Tensor, torch.Tensor]:
+def low_rank_factors(
+    matrix: torch.Tensor,
+    rank: int,
+    importance: torch.Tensor | None = None,
+    floor: float = 1e-6,
+) -> tuple[torch.Tensor, torch.Tensor]:
     if not 0 < rank <= min(matrix.shape):
         raise ValueError(f'rank must be in (0, {min(matrix.shape)}], got {rank}.')
-    u, s, vh = torch.linalg.svd(matrix.float(), full_matrices=False)
+    matrix = matrix.float()
+    scale = None
+    if importance is not None:
+        if importance.shape != (matrix.shape[1],):
+            raise ValueError(
+                f'importance must have shape ({matrix.shape[1]},), got {tuple(importance.shape)}.'
+            )
+        importance = importance.float().to(matrix.device)
+        scale = importance / importance.mean().clamp_min(torch.finfo(torch.float32).tiny)
+        scale = scale.clamp_min(floor).sqrt()
+        matrix = matrix * scale
+
+    u, s, vh = torch.linalg.svd(matrix, full_matrices=False)
     sqrt_s = torch.sqrt(s[:rank])
     a = u[:, :rank] * sqrt_s
     b = vh[:rank] * sqrt_s.unsqueeze(1)
-    return a.to(matrix.dtype), b.to(matrix.dtype)
+    if scale is not None:
+        b = b / scale
+    return a, b
 
 
 class FactorizedEmbedding(nn.Module):
-    def __init__(self, embedding: nn.Embedding, rank: int = 64):
+    def __init__(
+        self,
+        embedding: nn.Embedding,
+        rank: int = 64,
+        importance: torch.Tensor | None = None,
+    ) -> None:
         super().__init__()
         vocab_size, hidden_size = embedding.weight.shape
         self.num_embeddings = vocab_size
@@ -24,9 +48,17 @@ class FactorizedEmbedding(nn.Module):
         self.up = nn.Linear(rank, hidden_size, bias=False)
 
         with torch.no_grad():
-            a, b = low_rank_factors(embedding.weight.data, rank)
-            self.down.weight.copy_(a)
-            self.up.weight.copy_(b.T)
+            if importance is None:
+                a, b = low_rank_factors(embedding.weight.data, rank)
+                self.down.weight.copy_(a)
+                self.up.weight.copy_(b.T)
+            else:
+                # The input of an embedding is the token, i.e. the row of the (vocab, hidden)
+                # matrix, so the per-token importance weights rows. `low_rank_factors` weights
+                # columns, hence the transpose: E.T (hidden, vocab) ~ a @ b, E ~ b.T @ a.T.
+                a, b = low_rank_factors(embedding.weight.data.T, rank, importance)
+                self.down.weight.copy_(b.T)
+                self.up.weight.copy_(a)
 
     def forward(self, input_ids: torch.Tensor) -> torch.Tensor:
         return self.up(self.down(input_ids))
@@ -36,7 +68,7 @@ class FactorizedEmbedding(nn.Module):
 
 
 class FactorizedLinear(nn.Module):
-    def __init__(self, linear: nn.Linear, rank: int = 64):
+    def __init__(self, linear: nn.Linear, rank: int = 64) -> None:
         super().__init__()
         self.in_features = linear.in_features
         self.out_features = linear.out_features
@@ -58,9 +90,17 @@ class FactorizedLinear(nn.Module):
         return f'in_features={self.in_features}, out_features={self.out_features}, rank={self.rank}'
 
 
-def factorize_embeddings(model: PreTrainedModel, rank: int = 64) -> PreTrainedModel:
+def factorize_embeddings(
+    model: PreTrainedModel,
+    rank: int = 64,
+    importance: torch.Tensor | None = None,
+) -> PreTrainedModel:
     embeddings = model.base_model.embeddings
-    embeddings.word_embeddings = FactorizedEmbedding(embeddings.word_embeddings, rank=rank)  # ty:ignore[invalid-assignment,invalid-argument-type,missing-union-attribute]
+    embeddings.word_embeddings = FactorizedEmbedding(  # ty:ignore[invalid-assignment]
+        embedding=embeddings.word_embeddings,  # ty:ignore[invalid-argument-type,missing-union-attribute]
+        rank=rank,
+        importance=importance,
+    )
     return model
 
 

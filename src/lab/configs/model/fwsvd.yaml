@@ -1,0 +1,6 @@
+name: bert-base-cased
+init_from: checkpoints/baseline # model fine-tuned on the task (path relative to the project root)
+fisher_samples: 14041 # training examples for the Fisher information; null = plain SVD of the same model
+embedding_rank: 64
+linear_rank: null
+num_unique_layers: null
