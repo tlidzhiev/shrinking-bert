@@ -1,5 +1,4 @@
 import math
-import os
 from collections import defaultdict
 from pathlib import Path
 from typing import Any
@@ -213,8 +212,8 @@ class IntermediateDistillationTrainer(Trainer):
     def _save(self, output_dir: str | None = None, state_dict: dict | None = None) -> None:
         super()._save(output_dir, state_dict)
         if self.args.should_save:
-            output_dir = output_dir if output_dir is not None else str(self.args.output_dir)
-            save_file(self.projections.state_dict(), os.path.join(output_dir, PROJECTIONS_NAME))
+            target = Path(output_dir if output_dir is not None else str(self.args.output_dir))
+            save_file(self.projections.state_dict(), target / PROJECTIONS_NAME)
 
     def _load_from_checkpoint(
         self,
