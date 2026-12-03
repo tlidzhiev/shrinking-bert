@@ -11,7 +11,12 @@ from transformers import (
 )
 
 from lab.dataset import get_tokenized_datasets
-from lab.distillation import DataCollatorWithTeacherLogits, DistillationTrainer, add_teacher_logits
+from lab.distillation import (
+    DataCollatorWithTeacherLogits,
+    DistillationTrainer,
+    IntermediateDistillationTrainer,
+    add_teacher_logits,
+)
 from lab.logger.cometml import log_final_model, setup_comet
 from lab.metrics import compute_metrics
 from lab.model import estimate_embedding_fisher, get_model, load_ner_model
@@ -40,8 +45,10 @@ def main(config: DictConfig) -> None:
 
     logger.info(f'Config:\n{OmegaConf.to_yaml(config, resolve=True)}')
 
+    # With the intermediate layers the teacher runs online, otherwise its logits are precomputed.
+    intermediate = config.distillation.enabled and config.distillation.get('intermediate', False)
     training_args = TrainingArguments(**config.training_args)
-    if config.distillation.enabled:
+    if config.distillation.enabled and not intermediate:
         # The 'teacher_logits' column is not a model input, so the Trainer would drop it.
         training_args.remove_unused_columns = False
     logger.info(f'Device: {training_args.device}')
@@ -52,19 +59,21 @@ def main(config: DictConfig) -> None:
     tokenizer = AutoTokenizer.from_pretrained(config.dataset.tokenizer)
     data_collator = DataCollatorWithTeacherLogits(tokenizer, pad_to_multiple_of=8)  # ty:ignore[invalid-argument-type]
 
+    teacher = None
     if config.distillation.enabled:
         teacher_path = get_root() / config.distillation.teacher_path
         teacher = load_ner_model(str(teacher_path))
         logger.info(f'Teacher: {teacher.num_parameters() / 1e6:.2f}M parameters')
-        datasets['train'] = add_teacher_logits(
-            datasets['train'],
-            teacher,
-            teacher_path,
-            data_collator,
-            batch_size=config.distillation.precompute_batch_size,
-            device=training_args.device,
-        )
-        del teacher  # the teacher is not needed during training
+        if not intermediate:
+            datasets['train'] = add_teacher_logits(
+                dataset=datasets['train'],
+                teacher=teacher,
+                teacher_path=teacher_path,
+                collator=data_collator,
+                batch_size=config.distillation.precompute_batch_size,
+                device=training_args.device,
+            )
+            teacher = None  # the teacher is not needed during training
 
     model_args = cast(dict[str, Any], OmegaConf.to_container(config.model, resolve=True))
     fisher_samples = model_args.pop('fisher_samples', None)
@@ -76,9 +85,9 @@ def main(config: DictConfig) -> None:
             raise ValueError('model.fisher_samples needs model.init_from and model.embedding_rank.')
         logger.info(f'Estimating the token Fisher information on {fisher_samples} examples')
         embedding_importance = estimate_embedding_fisher(
-            load_ner_model(model_args['init_from']),
-            datasets['train'],
-            data_collator,
+            model=load_ner_model(model_args['init_from']),
+            dataset=datasets['train'],
+            collator=data_collator,
             num_samples=fisher_samples,
             device=training_args.device,
             seed=config.training_args.seed,
@@ -91,11 +100,21 @@ def main(config: DictConfig) -> None:
         f'{model.num_parameters(exclude_embeddings=True) / 1e6:.2f}M non-embedding'
     )
 
-    trainer_cls = (
-        partial(DistillationTrainer, temperature=config.distillation.temperature)
-        if config.distillation.enabled
-        else Trainer
-    )
+    if intermediate:
+        trainer_cls = partial(
+            IntermediateDistillationTrainer,
+            teacher=teacher,
+            temperature=config.distillation.temperature,
+            hidden_weight=config.distillation.hidden_weight,
+            attention_weight=config.distillation.attention_weight,
+            num_relation_heads=config.distillation.num_relation_heads,
+            adaptive=config.distillation.adaptive,
+            adaptive_bias=config.distillation.adaptive_bias,
+        )
+    elif config.distillation.enabled:
+        trainer_cls = partial(DistillationTrainer, temperature=config.distillation.temperature)
+    else:
+        trainer_cls = Trainer
     trainer = trainer_cls(
         model=model,
         args=training_args,

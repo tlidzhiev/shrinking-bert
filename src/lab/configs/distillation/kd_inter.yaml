@@ -1,0 +1,12 @@
+defaults:
+  - kd
+  - _self_
+
+# Also distill the Transformer layers: hidden states (MSE through W_h) and attention maps (KL).
+# The teacher runs online, so its logits are not precomputed.
+intermediate: true
+hidden_weight: 1.0
+attention_weight: 1.0
+num_relation_heads: null # heads the attention maps are split into; null = the student's heads
+adaptive: false # weights 1 - theta_t (hard) and theta_t (soft, intermediate), eq. (14) of the paper
+adaptive_bias: 0.0 # b in theta_t = max(1 - e^(t / step + b) / e, 0)
