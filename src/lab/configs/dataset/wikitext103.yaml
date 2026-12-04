@@ -1,0 +1,6 @@
+name: Salesforce/wikitext
+subset: wikitext-103-raw-v1 # the raw config keeps the case, needed by bert-base-cased
+tokenizer: bert-base-cased
+max_length: 128 # chunk length, including [CLS] and [SEP]
+max_samples: null # keep only the first lines of every split (for quick tests)
+num_proc: 4

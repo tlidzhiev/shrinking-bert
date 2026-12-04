@@ -1,0 +1,22 @@
+defaults:
+  - train
+  - override /model: student
+  - override /dataset: wikitext103
+  - override /distillation: general
+  - _self_
+
+writer:
+  run_name: general_student
+
+training_args:
+  max_steps: 15000 # ~4 epochs of WikiText-103 (894k chunks of 128 tokens)
+  per_device_train_batch_size: 128
+  per_device_eval_batch_size: 128
+  gradient_accumulation_steps: 2 # global batch 256
+  learning_rate: 3.0e-4
+  warmup_steps: 0.05 # fraction of max_steps
+  eval_steps: 1000
+  save_steps: 1000
+  save_total_limit: 2
+  metric_for_best_model: loss
+  greater_is_better: false

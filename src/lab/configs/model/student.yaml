@@ -1,5 +1,6 @@
 name: bert-base-cased # source of the config and the vocabulary size
 pretrained: false # random init: the student is trained from scratch
+init_from: null # e.g. the general-distilled encoder (path relative to the project root)
 config_overrides:
   hidden_size: 384
   num_hidden_layers: 4

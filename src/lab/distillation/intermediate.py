@@ -91,6 +91,13 @@ class IntermediateDistillationTrainer(Trainer):
 
         self.teacher = teacher.to(self.args.device).eval()
         self.teacher.requires_grad_(False)
+        # The teacher is compiled with the student's settings; `self.teacher` stays the plain
+        # module, so its layers are still reachable for the queries and keys.
+        self.teacher_forward = (
+            torch.compile(self.teacher, mode=self.args.torch_compile_mode)
+            if self.args.torch_compile
+            else self.teacher
+        )
         # W_h for the embeddings and the output of every student layer.
         self.projections = nn.ModuleList(
             nn.Linear(student_config.hidden_size, teacher_config.hidden_size)
@@ -114,10 +121,10 @@ class IntermediateDistillationTrainer(Trainer):
         with torch.autocast(
             device_type=self.args.device.type, dtype=dtype, enabled=self.args.bf16 or self.args.fp16
         ):
-            outputs = self.teacher(**model_inputs, output_hidden_states=True)
+            outputs = self.teacher_forward(**model_inputs, output_hidden_states=True)
             hidden_states = outputs.hidden_states
             return {
-                'logits': outputs.logits,
+                'logits': getattr(outputs, 'logits', None),  # None for an encoder without a head
                 'hidden': [hidden_states[0], *(hidden_states[t] for t in self.layer_map)],
                 'qk': queries_and_keys(self.teacher.base_model, hidden_states, self.layer_map),
             }

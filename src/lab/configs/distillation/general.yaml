@@ -1,0 +1,4 @@
+teacher: bert-base-cased
+hidden_weight: 1.0
+attention_weight: 1.0
+num_relation_heads: null # heads the attention maps are split into; null = the student's heads

@@ -37,6 +37,7 @@ module-name = "lab"
 
 [project.scripts]
 train = "lab.train:main"
+general_distill = "lab.general_distill:main"
 
 [tool.ruff.format]
 quote-style = "single"
